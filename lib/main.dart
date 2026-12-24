@@ -673,7 +673,7 @@ class _BranchPageState extends State<BranchPage> {
         context,
         options: const PaperScannerOptions(
           enableLiveDetection: true,
-          autoCapture: true,
+          autoCapture: false,
           maxPages: 20,
           minPages: 1,
           outputPdf: false,
