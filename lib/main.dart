@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:cunning_document_scanner/cunning_document_scanner.dart';
+import 'package:document_camera_frame/document_camera_frame.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:gal/gal.dart';
@@ -267,9 +267,7 @@ class _DashboardPageState extends State<DashboardPage> {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      subtitle: Text(
-                        '${entry.value.length} invoices',
-                      ),
+                      subtitle: Text('${entry.value.length} invoices'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => openBranch(entry.key),
                     ),
@@ -313,9 +311,76 @@ class _BranchPageState extends State<BranchPage> {
     setState(() => scanning = true);
 
     try {
-      final result = await CunningDocumentScanner.scanDocuments();
+      final result = await Navigator.push<DocumentCaptureData>(
+        context,
+        MaterialPageRoute(
+          builder: (cameraContext) {
+            final screenWidth = MediaQuery.of(cameraContext).size.width;
+            final screenHeight = MediaQuery.of(cameraContext).size.height;
 
-      if (result == null || result.images.isEmpty) return;
+            return Scaffold(
+              backgroundColor: Colors.black,
+              body: SafeArea(
+                child: DocumentCameraFrame(
+                  frameWidth: screenWidth - 32,
+                  frameHeight: screenHeight * 0.62,
+                  uiMode: DocumentCameraUIMode.kiosk,
+                  enableAutoCapture: true,
+                  requireBothSides: false,
+                  showCloseButton: true,
+                  imageQuality: 95,
+                  initialFlashMode: FlashMode.auto,
+                  titleStyle: DocumentCameraTitleStyle(
+                    title: const Text(
+                      'Scan Invoice',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 21,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  instructionStyle: const DocumentCameraInstructionStyle(
+                    showInstructionText: true,
+                    frontSideInstruction:
+                        'Place the invoice inside the frame',
+                  ),
+                  progressStyle: DocumentCameraProgressStyle(
+                    progressIndicatorColor: orange,
+                  ),
+                  buttonStyle: DocumentCameraButtonStyle(
+                    saveButtonText: 'Save Invoice',
+                    retakeButtonText: 'Retake',
+                    actionButtonStyle: ElevatedButton.styleFrom(
+                      backgroundColor: green,
+                      foregroundColor: Colors.white,
+                    ),
+                    retakeButtonStyle: ElevatedButton.styleFrom(
+                      backgroundColor: orange,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+
+      if (result == null) return;
+
+      final sourcePath =
+          result.frontImagePath ?? result.frontPreviewPath;
+
+      if (sourcePath == null || sourcePath.isEmpty) {
+        throw Exception('No scanned image was returned');
+      }
+
+      final sourceFile = File(sourcePath);
+
+      if (!await sourceFile.exists()) {
+        throw Exception('Scanned image file not found');
+      }
 
       final appDirectory = await getApplicationDocumentsDirectory();
 
@@ -330,33 +395,28 @@ class _BranchPageState extends State<BranchPage> {
 
       await branchDirectory.create(recursive: true);
 
-      for (final sourcePath in result.images) {
-        final fileName =
-            'invoice_${DateTime.now().microsecondsSinceEpoch}_${images.length}.jpg';
+      final fileName =
+          'invoice_${DateTime.now().microsecondsSinceEpoch}.jpg';
 
-        final savedFile = await File(sourcePath).copy(
-          '${branchDirectory.path}/$fileName',
-        );
+      final savedFile = await sourceFile.copy(
+        '${branchDirectory.path}/$fileName',
+      );
 
-        images.add(savedFile.path);
-
-        if (mounted) {
-          setState(() {});
-        }
-
-        try {
-          await Gal.putImage(savedFile.path);
-        } catch (_) {
-          // The invoice remains saved inside its branch.
-        }
-      }
+      images.add(savedFile.path);
 
       await widget.onImagesChanged(images);
 
+      try {
+        await Gal.putImage(savedFile.path);
+      } catch (_) {
+        // The invoice remains saved inside its branch.
+      }
+
       if (mounted) {
+        setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Invoices saved successfully'),
+            content: Text('Invoice saved successfully'),
           ),
         );
       }
@@ -441,4 +501,3 @@ class _BranchPageState extends State<BranchPage> {
     );
   }
 }
-
