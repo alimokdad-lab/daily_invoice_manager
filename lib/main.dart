@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:gal/gal.dart';
-import 'package:cunning_document_scanner/cunning_document_scanner.dart';
+import 'package:paper_document_scanner/paper_document_scanner.dart';
 
 const green = Color(0xFF168B50);
 const darkGreen = Color(0xFF105B38);
@@ -105,6 +105,7 @@ class Store {
   ) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = jsonEncode(data);
+
     await prefs.setString(branchesKey, raw);
     await prefs.setString('invoice_branches_json', raw);
     await prefs.setStringList(
@@ -122,9 +123,11 @@ class Store {
 
   static Future<List<InvoiceRecord>> records() async {
     final prefs = await SharedPreferences.getInstance();
+
     try {
       final raw = prefs.getString(recordsKey);
       if (raw == null) return [];
+
       return (jsonDecode(raw) as List)
           .map((e) => InvoiceRecord.fromJson(
                 Map<String, dynamic>.from(e),
@@ -137,6 +140,7 @@ class Store {
 
   static Future<void> saveRecords(List<InvoiceRecord> records) async {
     final prefs = await SharedPreferences.getInstance();
+
     await prefs.setString(
       recordsKey,
       jsonEncode(records.map((e) => e.toJson()).toList()),
@@ -262,6 +266,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> refresh() async {
     final b = await Store.branches();
     final r = await Store.records();
+
     if (!mounted) return;
 
     setState(() {
@@ -479,7 +484,9 @@ class _BranchesPageState extends State<BranchesPage> {
 
   Future<void> load() async {
     final result = await Store.branches();
+
     if (!mounted) return;
+
     setState(() {
       branches = result;
       loading = false;
@@ -525,6 +532,7 @@ class _BranchesPageState extends State<BranchesPage> {
       (e) => e.toLowerCase() == name.toLowerCase(),
     )) {
       if (!mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This branch already exists.')),
       );
@@ -533,6 +541,7 @@ class _BranchesPageState extends State<BranchesPage> {
 
     branches[name] = [];
     await Store.saveBranches(branches);
+
     if (mounted) setState(() {});
   }
 
@@ -559,6 +568,7 @@ class _BranchesPageState extends State<BranchesPage> {
 
     branches.remove(name);
     await Store.saveBranches(branches);
+
     if (mounted) setState(() {});
   }
 
@@ -616,7 +626,7 @@ class _BranchesPageState extends State<BranchesPage> {
   }
 }
 
-// BRANCH INVOICES + SCANNER
+// BRANCH INVOICES + NEW SCANNER
 
 class BranchPage extends StatefulWidget {
   final String branchName;
@@ -640,7 +650,9 @@ class _BranchPageState extends State<BranchPage> {
 
   Future<void> loadImages() async {
     final data = await Store.branches();
+
     if (!mounted) return;
+
     setState(() {
       images = data[widget.branchName] ?? [];
       loading = false;
@@ -656,12 +668,23 @@ class _BranchPageState extends State<BranchPage> {
     setState(() => scanning = true);
 
     try {
-      final result = await CunningDocumentScanner.scanDocuments(
-        noOfPages: 20,
-        scannerSource: ScannerSource.cameraAndGallery,
+      // Open the new live document scanner.
+      final result = await PaperScanner.open(
+        context,
+        options: const PaperScannerOptions(
+          enableLiveDetection: true,
+          autoCapture: true,
+          maxPages: 20,
+          minPages: 1,
+          outputPdf: false,
+          confirmAfterCapture: false,
+        ),
+        style: PaperScannerStyle(
+          accentColor: green,
+        ),
       );
 
-      final scannedImages = result?.images ?? <String>[];
+      final scannedImages = result?.imagePaths ?? <String>[];
 
       if (scannedImages.isEmpty || !mounted) return;
 
@@ -720,6 +743,7 @@ class _BranchPageState extends State<BranchPage> {
         if (save != true) return;
 
         final appDir = await getApplicationDocumentsDirectory();
+
         final folder = Directory(
           '${appDir.path}/branches/${safeFolderName(widget.branchName)}',
         );
@@ -738,9 +762,12 @@ class _BranchPageState extends State<BranchPage> {
             '${folder.path}/invoice_${timestamp}_$i.jpg',
           );
 
+          // Copy the processed scanner image into permanent app storage.
           await source.copy(destination.path);
+
           savedPaths.add(destination.path);
 
+          // Also save the scanned page to the phone gallery.
           try {
             await Gal.putImage(destination.path);
           } catch (e) {
@@ -834,8 +861,10 @@ class _BranchPageState extends State<BranchPage> {
 
     final path = images[index];
     final data = await Store.branches();
+
     images.removeAt(index);
     data[widget.branchName] = images;
+
     await Store.saveBranches(data);
 
     try {
@@ -891,6 +920,7 @@ class _BranchPageState extends State<BranchPage> {
                   ),
                   itemBuilder: (context, index) {
                     final file = File(images[index]);
+
                     return ClipRRect(
                       borderRadius: BorderRadius.circular(17),
                       child: Stack(
@@ -947,7 +977,9 @@ class _ArchivePageState extends State<ArchivePage> {
 
   Future<void> load() async {
     final result = await Store.records();
+
     if (!mounted) return;
+
     setState(() => records = result);
   }
 
@@ -1023,6 +1055,7 @@ class _ArchivePageState extends State<ArchivePage> {
                     itemCount: filtered.length,
                     itemBuilder: (context, index) {
                       final record = filtered[index];
+
                       return _ActionTile(
                         icon: Icons.receipt_long,
                         title: record.supplier,
@@ -1091,6 +1124,7 @@ class InvoiceDetailsPage extends StatelessWidget {
           const SizedBox(height: 12),
           ...record.images.map((path) {
             final file = File(path);
+
             return Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: ClipRRect(
@@ -1286,11 +1320,12 @@ class _BranchCard extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         subtitle: Text('$count scanned pages'),
-        trailing: trailing ?? const Icon(
-          Icons.arrow_forward_ios,
-          size: 16,
-          color: orange,
-        ),
+        trailing: trailing ??
+            const Icon(
+              Icons.arrow_forward_ios,
+              size: 16,
+              color: orange,
+            ),
       ),
     );
   }
