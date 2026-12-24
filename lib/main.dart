@@ -3,22 +3,24 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:gal/gal.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
-const green = Color(0xFF168B50);
-const orange = Color(0xFFFF861F);
-const bg = Color(0xFFF5F7F6);
 
+const green = Color(0xFF168B50);
+const darkGreen = Color(0xFF105B38);
+const orange = Color(0xFFFF861F);
+const background = Color(0xFFF4F7F5);
 const branchesKey = 'invoice_branches_v1';
 const recordsKey = 'invoice_records_v1';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const InvoiceManagerApp());
+  runApp(const InvoiceApp());
 }
+
+// DATA
 
 class InvoiceRecord {
   final String id;
@@ -28,7 +30,7 @@ class InvoiceRecord {
   final String notes;
   final List<String> images;
 
-  InvoiceRecord({
+  const InvoiceRecord({
     required this.id,
     required this.branch,
     required this.supplier,
@@ -38,13 +40,13 @@ class InvoiceRecord {
   });
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'branch': branch,
-        'supplier': supplier,
-        'date': date,
-        'notes': notes,
-        'images': images,
-      };
+    'id': id,
+    'branch': branch,
+    'supplier': supplier,
+    'date': date,
+    'notes': notes,
+    'images': images,
+  };
 
   factory InvoiceRecord.fromJson(Map<String, dynamic> json) {
     return InvoiceRecord(
@@ -58,17 +60,14 @@ class InvoiceRecord {
   }
 }
 
-class InvoiceStore {
-  static Future<Map<String, List<String>>> loadBranches() async {
+class Store {
+  static Future<Map<String, List<String>>> branches() async {
     final prefs = await SharedPreferences.getInstance();
     final result = <String, List<String>>{};
 
-    // Read the original key without assuming its stored type.
-    final original = prefs.get(branchesKey);
-
-    if (original is String) {
+    void read(dynamic raw) {
       try {
-        final decoded = jsonDecode(original);
+        final decoded = raw is String ? jsonDecode(raw) : raw;
         if (decoded is Map) {
           decoded.forEach((key, value) {
             if (value is List) {
@@ -80,59 +79,20 @@ class InvoiceStore {
       } catch (_) {}
     }
 
-    if (original is Map) {
-      original.forEach((key, value) {
-        if (value is List) {
-          result[key.toString()] =
-              value.map((e) => e.toString()).toList();
-        }
-      });
-    }
+    read(prefs.get(branchesKey));
+    read(prefs.get('invoice_branches_json'));
 
-    // Recover branches from the previous versions.
-    final names = prefs.getStringList('invoice_branch_names_v1') ?? [];
-
-    for (final name in names) {
+    for (final name in prefs.getStringList('invoice_branch_names_v1') ?? []) {
       result.putIfAbsent(name, () => []);
     }
 
-    // Recover branch names and image paths from the previous format.
-    final oldRaw = prefs.get('invoice_branches_json');
-
-    if (oldRaw is String) {
-      try {
-        final decoded = jsonDecode(oldRaw);
-        if (decoded is Map) {
-          decoded.forEach((key, value) {
-            if (value is List) {
-              result[key.toString()] =
-                  value.map((e) => e.toString()).toList();
-            }
-          });
-        }
-      } catch (_) {}
-    }
-
-    // Recover image lists stored separately for each branch.
-    for (final name in result.keys.toList()) {
-      final oldImages = prefs.getStringList('branch_images_$name') ?? [];
-      final combined = <String>{
-        ...result[name] ?? [],
-        ...oldImages,
-      }.toList();
-
-      result[name] = combined;
-    }
-
-    // Recover any branch-specific image keys even if the branch list is missing.
     for (final key in prefs.getKeys()) {
       if (key.startsWith('branch_images_')) {
         final name = key.substring('branch_images_'.length);
-        final oldImages = prefs.getStringList(key) ?? [];
         result.putIfAbsent(name, () => []);
-        result[name] = <String>{
-          ...result[name] ?? [],
-          ...oldImages,
+        result[name] = {
+          ...result[name]!,
+          ...?prefs.getStringList(key),
         }.toList();
       }
     }
@@ -141,21 +101,18 @@ class InvoiceStore {
   }
 
   static Future<void> saveBranches(
-    Map<String, List<String>> branches,
+    Map<String, List<String>> data,
   ) async {
     final prefs = await SharedPreferences.getInstance();
-
-    final json = jsonEncode(branches);
-
-    await prefs.setString(branchesKey, json);
-    await prefs.setString('invoice_branches_json', json);
+    final raw = jsonEncode(data);
+    await prefs.setString(branchesKey, raw);
+    await prefs.setString('invoice_branches_json', raw);
     await prefs.setStringList(
       'invoice_branch_names_v1',
-      branches.keys.toList(),
+      data.keys.toList(),
     );
 
-    // Keep compatibility with the existing branch image storage.
-    for (final entry in branches.entries) {
+    for (final entry in data.entries) {
       await prefs.setStringList(
         'branch_images_${entry.key}',
         entry.value,
@@ -163,15 +120,12 @@ class InvoiceStore {
     }
   }
 
-  static Future<List<InvoiceRecord>> loadRecords() async {
+  static Future<List<InvoiceRecord>> records() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(recordsKey);
-
-    if (raw == null) return [];
-
     try {
-      final decoded = jsonDecode(raw) as List;
-      return decoded
+      final raw = prefs.getString(recordsKey);
+      if (raw == null) return [];
+      return (jsonDecode(raw) as List)
           .map((e) => InvoiceRecord.fromJson(
                 Map<String, dynamic>.from(e),
               ))
@@ -190,8 +144,10 @@ class InvoiceStore {
   }
 }
 
-class InvoiceManagerApp extends StatelessWidget {
-  const InvoiceManagerApp({super.key});
+// APP
+
+class InvoiceApp extends StatelessWidget {
+  const InvoiceApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -200,35 +156,43 @@ class InvoiceManagerApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
+        scaffoldBackgroundColor: background,
         colorScheme: ColorScheme.fromSeed(
           seedColor: green,
           primary: green,
           secondary: orange,
         ),
-        scaffoldBackgroundColor: bg,
         appBarTheme: const AppBarTheme(
-          backgroundColor: Colors.white,
-          foregroundColor: green,
+          backgroundColor: background,
+          foregroundColor: darkGreen,
           elevation: 0,
         ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide.none,
+          ),
+        ),
       ),
-      home: const MainNavigation(),
+      home: const MainScreen(),
     );
   }
 }
 
-class MainNavigation extends StatefulWidget {
-  const MainNavigation({super.key});
+class MainScreen extends StatefulWidget {
+  const MainScreen({super.key});
 
   @override
-  State<MainNavigation> createState() => _MainNavigationState();
+  State<MainScreen> createState() => _MainScreenState();
 }
 
-class _MainNavigationState extends State<MainNavigation> {
+class _MainScreenState extends State<MainScreen> {
   int selected = 0;
 
   final pages = const [
-    DashboardPage(),
+    HomePage(),
     BranchesPage(),
     ArchivePage(),
     SettingsPage(),
@@ -243,14 +207,15 @@ class _MainNavigationState extends State<MainNavigation> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: selected,
+        backgroundColor: Colors.white,
+        indicatorColor: green.withOpacity(.12),
         onDestinationSelected: (value) {
           setState(() => selected = value);
         },
-        indicatorColor: green.withOpacity(.12),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard, color: green),
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home, color: green),
             label: 'Home',
           ),
           NavigationDestination(
@@ -259,7 +224,7 @@ class _MainNavigationState extends State<MainNavigation> {
             label: 'Branches',
           ),
           NavigationDestination(
-            icon: Icon(Icons.folder_open_outlined),
+            icon: Icon(Icons.folder_outlined),
             selectedIcon: Icon(Icons.folder, color: green),
             label: 'Archive',
           ),
@@ -274,14 +239,16 @@ class _MainNavigationState extends State<MainNavigation> {
   }
 }
 
-class DashboardPage extends StatefulWidget {
-  const DashboardPage({super.key});
+// HOME
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
 
   @override
-  State<DashboardPage> createState() => _DashboardPageState();
+  State<HomePage> createState() => _HomePageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _HomePageState extends State<HomePage> {
   Map<String, List<String>> branches = {};
   List<InvoiceRecord> records = [];
   bool loading = true;
@@ -293,9 +260,8 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> refresh() async {
-    final b = await InvoiceStore.loadBranches();
-    final r = await InvoiceStore.loadRecords();
-
+    final b = await Store.branches();
+    final r = await Store.records();
     if (!mounted) return;
 
     setState(() {
@@ -307,11 +273,16 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
+    final pageCount = branches.values.fold<int>(
+      0,
+      (total, images) => total + images.length,
+    );
+
     return Scaffold(
       appBar: AppBar(
         title: const Text(
           'Daily Invoice Manager',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
           IconButton(
@@ -325,48 +296,64 @@ class _DashboardPageState extends State<DashboardPage> {
           : RefreshIndicator(
               onRefresh: refresh,
               child: ListView(
-                padding: const EdgeInsets.all(18),
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(22),
+                    padding: const EdgeInsets.all(23),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [green, Color(0xFF26A56B)],
+                        colors: [darkGreen, green],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
                       ),
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: BorderRadius.circular(25),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Welcome back!',
+                          'WELCOME BACK',
                           style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 25,
+                            color: Colors.white70,
+                            letterSpacing: 2,
+                            fontSize: 11,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 7),
+                        const SizedBox(height: 12),
                         const Text(
-                          'Manage your invoices in one place.',
-                          style: TextStyle(color: Colors.white70),
+                          'Your invoices.\nOrganized perfectly.',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 27,
+                            height: 1.2,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                         const SizedBox(height: 22),
                         Row(
                           children: [
                             const Icon(
-                              Icons.document_scanner_outlined,
+                              Icons.document_scanner,
                               color: Colors.white,
-                              size: 43,
+                              size: 30,
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 10),
                             const Expanded(
                               child: Text(
-                                'Fast and organized invoice scanning',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                'Smart document scanning',
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.all(9),
+                              decoration: BoxDecoration(
+                                color: orange,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.arrow_forward,
+                                color: Colors.white,
                               ),
                             ),
                           ],
@@ -374,94 +361,96 @@ class _DashboardPageState extends State<DashboardPage> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 20),
                   Row(
                     children: [
                       Expanded(
                         child: _StatCard(
                           title: 'Branches',
                           value: '${branches.length}',
-                          icon: Icons.store_outlined,
+                          icon: Icons.store,
                           color: green,
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: _StatCard(
-                          title: 'Invoices',
-                          value: '${branches.values.fold<int>(0, (a, b) => a + b.length)}',
-                          icon: Icons.description_outlined,
+                          title: 'Scanned pages',
+                          value: '$pageCount',
+                          icon: Icons.description,
                           color: orange,
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
-                  const Text(
-                    'Quick Access',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+                  const SizedBox(height: 26),
+                  const _SectionTitle('Quick access'),
                   const SizedBox(height: 12),
-                  _QuickCard(
-                    icon: Icons.store,
-                    title: 'Manage Branches',
-                    subtitle: 'Add and open your branches',
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const BranchesPage(),
-                        ),
-                      ).then((_) => refresh());
-                    },
+                  _ActionTile(
+                    icon: Icons.store_mall_directory,
+                    title: 'Manage branches',
+                    subtitle: 'Add and organize your branches',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const BranchesPage(),
+                      ),
+                    ).then((_) => refresh()),
                   ),
-                  _QuickCard(
+                  _ActionTile(
                     icon: Icons.folder_open,
-                    title: 'Invoice Archive',
-                    subtitle: 'Browse your saved invoices',
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ArchivePage(),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 22),
-                  const Text(
-                    'Your Branches',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
+                    title: 'Invoice archive',
+                    subtitle: 'Find and review saved invoices',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const ArchivePage(),
+                      ),
                     ),
                   ),
+                  const SizedBox(height: 25),
+                  const _SectionTitle('Your branches'),
                   const SizedBox(height: 10),
                   if (branches.isEmpty)
-                    const _EmptyState(
+                    const _Empty(
                       icon: Icons.store_outlined,
                       title: 'No branches yet',
                       subtitle: 'Add your first branch to get started.',
                     ),
                   ...branches.entries.map(
-                    (entry) => _BranchTile(
+                    (entry) => _BranchCard(
                       name: entry.key,
                       count: entry.value.length,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => BranchPage(
-                              branchName: entry.key,
-                            ),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => BranchPage(
+                            branchName: entry.key,
                           ),
-                        ).then((_) => refresh());
-                      },
+                        ),
+                      ).then((_) => refresh()),
                     ),
                   ),
+                  if (records.isNotEmpty) ...[
+                    const SizedBox(height: 22),
+                    const _SectionTitle('Recent invoices'),
+                    const SizedBox(height: 10),
+                    ...records.take(3).map(
+                      (record) => _ActionTile(
+                        icon: Icons.receipt_long,
+                        title: record.supplier,
+                        subtitle: '${record.branch} • ${record.date}',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => InvoiceDetailsPage(
+                              record: record,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -469,115 +458,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 }
 
-class _StatCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color color;
-
-  const _StatCard({
-    required this.title,
-    required this.value,
-    required this.icon,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(17),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color, size: 27),
-          const SizedBox(height: 13),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 25,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          Text(title, style: const TextStyle(color: Colors.black54)),
-        ],
-      ),
-    );
-  }
-}
-
-class _QuickCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  const _QuickCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      color: Colors.white,
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        onTap: onTap,
-        leading: CircleAvatar(
-          backgroundColor: green.withOpacity(.10),
-          child: Icon(icon, color: green),
-        ),
-        title: Text(
-          title,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        subtitle: Text(subtitle),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-      ),
-    );
-  }
-}
-
-class _BranchTile extends StatelessWidget {
-  final String name;
-  final int count;
-  final VoidCallback onTap;
-
-  const _BranchTile({
-    required this.name,
-    required this.count,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      color: Colors.white,
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 9),
-      child: ListTile(
-        onTap: onTap,
-        leading: const CircleAvatar(
-          backgroundColor: Color(0xFFE7F3EC),
-          child: Icon(Icons.store, color: green),
-        ),
-        title: Text(
-          name,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        subtitle: Text('$count invoices'),
-        trailing: const Icon(Icons.chevron_right, color: orange),
-      ),
-    );
-  }
-}
+// BRANCHES
 
 class BranchesPage extends StatefulWidget {
   const BranchesPage({super.key});
@@ -597,9 +478,8 @@ class _BranchesPageState extends State<BranchesPage> {
   }
 
   Future<void> load() async {
-    final result = await InvoiceStore.loadBranches();
+    final result = await Store.branches();
     if (!mounted) return;
-
     setState(() {
       branches = result;
       loading = false;
@@ -612,13 +492,12 @@ class _BranchesPageState extends State<BranchesPage> {
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add Branch'),
+        title: const Text('New branch'),
         content: TextField(
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
-            labelText: 'Branch Name',
-            border: OutlineInputBorder(),
+            hintText: 'Branch name',
           ),
         ),
         actions: [
@@ -632,37 +511,37 @@ class _BranchesPageState extends State<BranchesPage> {
                 Navigator.pop(context, controller.text.trim());
               }
             },
-            child: const Text('Add'),
+            child: const Text('Add branch'),
           ),
         ],
       ),
     );
 
+    controller.dispose();
+
     if (name == null) return;
 
-    if (branches.containsKey(name)) {
+    if (branches.keys.any(
+      (e) => e.toLowerCase() == name.toLowerCase(),
+    )) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Branch already exists')),
+        const SnackBar(content: Text('This branch already exists.')),
       );
       return;
     }
 
     branches[name] = [];
-    await InvoiceStore.saveBranches(branches);
-
-    if (!mounted) return;
-    setState(() {});
+    await Store.saveBranches(branches);
+    if (mounted) setState(() {});
   }
 
   Future<void> deleteBranch(String name) async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Branch?'),
-        content: Text(
-          'Delete "$name" from the branch list? Existing invoice files will not be deleted.',
-        ),
+        title: const Text('Delete branch?'),
+        content: Text('Remove "$name" from your branch list?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -679,10 +558,8 @@ class _BranchesPageState extends State<BranchesPage> {
     if (confirm != true) return;
 
     branches.remove(name);
-    await InvoiceStore.saveBranches(branches);
-
-    if (!mounted) return;
-    setState(() {});
+    await Store.saveBranches(branches);
+    if (mounted) setState(() {});
   }
 
   @override
@@ -690,8 +567,8 @@ class _BranchesPageState extends State<BranchesPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'Manage Branches',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          'Branches',
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -699,56 +576,38 @@ class _BranchesPageState extends State<BranchesPage> {
         backgroundColor: orange,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
-        label: const Text('Add Branch'),
+        label: const Text('New branch'),
       ),
       body: loading
           ? const Center(child: CircularProgressIndicator(color: green))
           : branches.isEmpty
-              ? const _EmptyState(
+              ? const _Empty(
                   icon: Icons.store_outlined,
                   title: 'No branches yet',
-                  subtitle: 'Add a branch to start scanning invoices.',
+                  subtitle: 'Create a branch to start organizing invoices.',
                 )
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: branches.entries.map((entry) {
-                    return Card(
-                      color: Colors.white,
-                      elevation: 0,
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: ListTile(
-                        leading: const CircleAvatar(
-                          backgroundColor: Color(0xFFE7F3EC),
-                          child: Icon(Icons.store, color: green),
+                    return _BranchCard(
+                      name: entry.key,
+                      count: entry.value.length,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => BranchPage(
+                            branchName: entry.key,
+                          ),
                         ),
-                        title: Text(
-                          entry.key,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text('${entry.value.length} invoices'),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => BranchPage(
-                                branchName: entry.key,
-                              ),
-                            ),
-                          ).then((_) => load());
-                        },
-                        trailing: PopupMenuButton<String>(
-                          onSelected: (value) {
-                            if (value == 'delete') {
-                              deleteBranch(entry.key);
-                            }
-                          },
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Delete branch'),
-                            ),
-                          ],
-                        ),
+                      ).then((_) => load()),
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (_) => deleteBranch(entry.key),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete branch'),
+                          ),
+                        ],
                       ),
                     );
                   }).toList(),
@@ -756,6 +615,8 @@ class _BranchesPageState extends State<BranchesPage> {
     );
   }
 }
+
+// BRANCH INVOICES + SCANNER
 
 class BranchPage extends StatefulWidget {
   final String branchName;
@@ -778,12 +639,10 @@ class _BranchPageState extends State<BranchPage> {
   }
 
   Future<void> loadImages() async {
-    final branches = await InvoiceStore.loadBranches();
-
+    final data = await Store.branches();
     if (!mounted) return;
-
     setState(() {
-      images = branches[widget.branchName] ?? [];
+      images = data[widget.branchName] ?? [];
       loading = false;
     });
   }
@@ -795,17 +654,22 @@ class _BranchPageState extends State<BranchPage> {
     if (scanning) return;
 
     setState(() => scanning = true);
+    DocumentScanner? scanner;
 
     try {
-      final result = await CunningDocumentScanner.scanDocuments(
-        noOfPages: 20,
+      scanner = DocumentScanner(
+        options: DocumentScannerOptions(
+          documentFormats: {DocumentFormat.jpeg},
+          mode: ScannerMode.full,
+          pageLimit: 20,
+          isGalleryImport: true,
+        ),
       );
 
-      if (result == null || result.images.isEmpty) {
-        if (mounted) setState(() => scanning = false);
-        return;
-      }
+      final result = await scanner.scanDocument();
+      final scannedImages = result.images;
 
+      if (scannedImages == null || scannedImages.isEmpty) return;
       if (!mounted) return;
 
       final supplierController = TextEditingController();
@@ -814,144 +678,133 @@ class _BranchPageState extends State<BranchPage> {
         text: DateTime.now().toIso8601String().substring(0, 10),
       );
 
-      final details = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Save Invoice'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: supplierController,
-                  decoration: const InputDecoration(
-                    labelText: 'Supplier Name',
-                    border: OutlineInputBorder(),
+      try {
+        final save = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Save invoice'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: supplierController,
+                    decoration: const InputDecoration(
+                      labelText: 'Supplier name',
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: dateController,
-                  decoration: const InputDecoration(
-                    labelText: 'Invoice Date (YYYY-MM-DD)',
-                    border: OutlineInputBorder(),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: dateController,
+                    decoration: const InputDecoration(
+                      labelText: 'Invoice date',
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: notesController,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Notes (optional)',
-                    border: OutlineInputBorder(),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesController,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Notes (optional)',
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Save invoice'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Save Invoice'),
-            ),
-          ],
-        ),
-      );
-
-      if (details != true) {
-        if (mounted) setState(() => scanning = false);
-        return;
-      }
-
-      final appDirectory = await getApplicationDocumentsDirectory();
-
-      final directory = Directory(
-        '${appDirectory.path}/branches/${safeFolderName(widget.branchName)}',
-      );
-
-      await directory.create(recursive: true);
-
-      final savedPaths = <String>[];
-
-      for (int i = 0; i < result.images.length; i++) {
-        final source = File(result.images[i]);
-
-        if (!await source.exists()) continue;
-
-        final timestamp = DateTime.now().microsecondsSinceEpoch;
-
-        final destination = File(
-          '${directory.path}/invoice_${timestamp}_$i.jpg',
         );
 
-        await source.copy(destination.path);
-        savedPaths.add(destination.path);
+        if (save != true) return;
 
-        try {
-          await Gal.putImage(destination.path);
-        } catch (e) {
-          debugPrint('Gallery save error: $e');
+        final appDir = await getApplicationDocumentsDirectory();
+        final folder = Directory(
+          '${appDir.path}/branches/${safeFolderName(widget.branchName)}',
+        );
+        await folder.create(recursive: true);
+
+        final timestamp = DateTime.now().microsecondsSinceEpoch;
+        final savedPaths = <String>[];
+
+        for (int i = 0; i < scannedImages.length; i++) {
+          final source = File(scannedImages[i]);
+          if (!await source.exists()) continue;
+
+          final destination = File(
+            '${folder.path}/invoice_${timestamp}_$i.jpg',
+          );
+
+          await source.copy(destination.path);
+          savedPaths.add(destination.path);
+
+          try {
+            await Gal.putImage(destination.path);
+          } catch (e) {
+            debugPrint('Gallery save error: $e');
+          }
         }
+
+        if (savedPaths.isEmpty) {
+          throw Exception('No scanned images were saved.');
+        }
+
+        final data = await Store.branches();
+        final branchImages = data[widget.branchName] ?? [];
+        branchImages.addAll(savedPaths);
+        data[widget.branchName] = branchImages;
+        await Store.saveBranches(data);
+
+        final records = await Store.records();
+        records.insert(
+          0,
+          InvoiceRecord(
+            id: timestamp.toString(),
+            branch: widget.branchName,
+            supplier: supplierController.text.trim().isEmpty
+                ? 'Unknown supplier'
+                : supplierController.text.trim(),
+            date: dateController.text.trim(),
+            notes: notesController.text.trim(),
+            images: savedPaths,
+          ),
+        );
+        await Store.saveRecords(records);
+
+        if (!mounted) return;
+
+        setState(() => images = branchImages);
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Invoice saved successfully'),
+            backgroundColor: green,
+          ),
+        );
+      } finally {
+        supplierController.dispose();
+        notesController.dispose();
+        dateController.dispose();
       }
-
-      if (savedPaths.isEmpty) {
-        throw Exception('No scanned images were saved.');
-      }
-
-      final branches = await InvoiceStore.loadBranches();
-
-      final branchImages = branches[widget.branchName] ?? [];
-      branchImages.addAll(savedPaths);
-      branches[widget.branchName] = branchImages;
-
-      await InvoiceStore.saveBranches(branches);
-
-      final records = await InvoiceStore.loadRecords();
-
-      records.insert(
-        0,
-        InvoiceRecord(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          branch: widget.branchName,
-          supplier: supplierController.text.trim().isEmpty
-              ? 'Unknown supplier'
-              : supplierController.text.trim(),
-          date: dateController.text.trim(),
-          notes: notesController.text.trim(),
-          images: savedPaths,
-        ),
-      );
-
-      await InvoiceStore.saveRecords(records);
-
-      if (!mounted) return;
-
-      setState(() {
-        images = branchImages;
-        scanning = false;
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Invoice saved successfully'),
-          backgroundColor: green,
-        ),
-      );
     } catch (error) {
       if (!mounted) return;
-
-      setState(() => scanning = false);
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Scanner error: $error'),
           backgroundColor: Colors.red,
         ),
       );
+    } finally {
+      await scanner?.close();
+      if (mounted) setState(() => scanning = false);
     }
   }
 
@@ -959,7 +812,7 @@ class _BranchPageState extends State<BranchPage> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Invoice?'),
+        title: const Text('Delete image?'),
         content: const Text('Remove this image from the branch?'),
         actions: [
           TextButton(
@@ -977,20 +830,17 @@ class _BranchPageState extends State<BranchPage> {
     if (confirm != true) return;
 
     final path = images[index];
-    final branches = await InvoiceStore.loadBranches();
-
+    final data = await Store.branches();
     images.removeAt(index);
-    branches[widget.branchName] = images;
-
-    await InvoiceStore.saveBranches(branches);
+    data[widget.branchName] = images;
+    await Store.saveBranches(data);
 
     try {
       final file = File(path);
       if (await file.exists()) await file.delete();
     } catch (_) {}
 
-    if (!mounted) return;
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   @override
@@ -999,7 +849,7 @@ class _BranchPageState extends State<BranchPage> {
       appBar: AppBar(
         title: Text(
           widget.branchName,
-          style: const TextStyle(fontWeight: FontWeight.bold),
+          style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -1008,26 +858,26 @@ class _BranchPageState extends State<BranchPage> {
         foregroundColor: Colors.white,
         icon: scanning
             ? const SizedBox(
-                height: 20,
-                width: 20,
+                height: 19,
+                width: 19,
                 child: CircularProgressIndicator(
                   color: Colors.white,
                   strokeWidth: 2,
                 ),
               )
             : const Icon(Icons.document_scanner),
-        label: Text(scanning ? 'Scanning...' : 'Scan Invoice'),
+        label: Text(scanning ? 'Scanning...' : 'Scan invoice'),
       ),
       body: loading
           ? const Center(child: CircularProgressIndicator(color: green))
           : images.isEmpty
-              ? const _EmptyState(
+              ? const _Empty(
                   icon: Icons.document_scanner_outlined,
                   title: 'No invoices yet',
-                  subtitle: 'Tap Scan Invoice to scan your first document.',
+                  subtitle: 'Tap Scan invoice to scan your first document.',
                 )
               : GridView.builder(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(16),
                   itemCount: images.length,
                   gridDelegate:
                       const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1038,24 +888,24 @@ class _BranchPageState extends State<BranchPage> {
                   ),
                   itemBuilder: (context, index) {
                     final file = File(images[index]);
-
-                    return Card(
-                      color: Colors.white,
-                      clipBehavior: Clip.antiAlias,
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(17),
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (file.existsSync())
-                            Image.file(file, fit: BoxFit.cover)
-                          else
-                            const Icon(Icons.broken_image),
+                          Container(
+                            color: Colors.white,
+                            child: file.existsSync()
+                                ? Image.file(file, fit: BoxFit.cover)
+                                : const Icon(Icons.broken_image),
+                          ),
                           Positioned(
-                            right: 5,
-                            top: 5,
+                            top: 6,
+                            right: 6,
                             child: IconButton(
                               onPressed: () => deleteImage(index),
                               icon: const Icon(
-                                Icons.delete,
+                                Icons.delete_outline,
                                 color: Colors.white,
                               ),
                               style: IconButton.styleFrom(
@@ -1071,6 +921,8 @@ class _BranchPageState extends State<BranchPage> {
     );
   }
 }
+
+// ARCHIVE
 
 class ArchivePage extends StatefulWidget {
   const ArchivePage({super.key});
@@ -1091,7 +943,7 @@ class _ArchivePageState extends State<ArchivePage> {
   }
 
   Future<void> load() async {
-    final result = await InvoiceStore.loadRecords();
+    final result = await Store.records();
     if (!mounted) return;
     setState(() => records = result);
   }
@@ -1103,19 +955,17 @@ class _ArchivePageState extends State<ArchivePage> {
     final filtered = records.where((record) {
       final matchesQuery =
           record.supplier.toLowerCase().contains(query.toLowerCase()) ||
-              record.branch.toLowerCase().contains(query.toLowerCase());
+          record.branch.toLowerCase().contains(query.toLowerCase());
 
-      final matchesBranch =
-          branchFilter == 'All' || record.branch == branchFilter;
-
-      return matchesQuery && matchesBranch;
+      return matchesQuery &&
+          (branchFilter == 'All' || record.branch == branchFilter);
     }).toList();
 
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'Invoice Archive',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          'Invoice archive',
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
           IconButton(onPressed: load, icon: const Icon(Icons.refresh)),
@@ -1124,30 +974,21 @@ class _ArchivePageState extends State<ArchivePage> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: TextField(
               onChanged: (value) => setState(() => query = value),
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 hintText: 'Search supplier or branch...',
-                prefixIcon: const Icon(Icons.search, color: green),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
+                prefixIcon: Icon(Icons.search, color: green),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: DropdownButtonFormField<String>(
               value: branchFilter,
               decoration: const InputDecoration(
-                filled: true,
-                fillColor: Colors.white,
                 labelText: 'Filter by branch',
-                border: OutlineInputBorder(),
               ),
               items: [
                 const DropdownMenuItem(
@@ -1169,49 +1010,28 @@ class _ArchivePageState extends State<ArchivePage> {
           const SizedBox(height: 10),
           Expanded(
             child: filtered.isEmpty
-                ? const _EmptyState(
+                ? const _Empty(
                     icon: Icons.folder_open,
                     title: 'No invoices found',
                     subtitle: 'Your saved invoices will appear here.',
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(16),
                     itemCount: filtered.length,
                     itemBuilder: (context, index) {
                       final record = filtered[index];
-
-                      return Card(
-                        color: Colors.white,
-                        elevation: 0,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: ListTile(
-                          leading: const CircleAvatar(
-                            backgroundColor: Color(0xFFE7F3EC),
-                            child: Icon(
-                              Icons.description_outlined,
-                              color: green,
+                      return _ActionTile(
+                        icon: Icons.receipt_long,
+                        title: record.supplier,
+                        subtitle:
+                            '${record.branch} • ${record.date} • ${record.images.length} pages',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => InvoiceDetailsPage(
+                              record: record,
                             ),
                           ),
-                          title: Text(
-                            record.supplier,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          subtitle: Text(
-                            '${record.branch} • ${record.date}',
-                          ),
-                          trailing: Text('${record.images.length} pages'),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => InvoiceDetailsPage(
-                                  record: record,
-                                ),
-                              ),
-                            );
-                          },
                         ),
                       );
                     },
@@ -1223,6 +1043,8 @@ class _ArchivePageState extends State<ArchivePage> {
   }
 }
 
+// INVOICE DETAILS
+
 class InvoiceDetailsPage extends StatelessWidget {
   final InvoiceRecord record;
 
@@ -1231,32 +1053,49 @@ class InvoiceDetailsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Invoice Details')),
+      appBar: AppBar(title: const Text('Invoice details')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(18),
         children: [
-          Text(
-            record.supplier,
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  record.supplier,
+                  style: const TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w800,
+                    color: darkGreen,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _DetailRow('Branch', record.branch),
+                _DetailRow('Date', record.date),
+                if (record.notes.isNotEmpty)
+                  _DetailRow('Notes', record.notes),
+                _DetailRow('Pages', '${record.images.length}'),
+              ],
             ),
           ),
-          const SizedBox(height: 6),
-          Text(record.branch),
-          Text(record.date),
-          if (record.notes.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('Notes: ${record.notes}'),
-          ],
           const SizedBox(height: 20),
+          const _SectionTitle('Scanned pages'),
+          const SizedBox(height: 12),
           ...record.images.map((path) {
             final file = File(path);
             return Padding(
-              padding: const EdgeInsets.only(bottom: 15),
-              child: file.existsSync()
-                  ? Image.file(file)
-                  : const Text('Image unavailable'),
+              padding: const EdgeInsets.only(bottom: 14),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: file.existsSync()
+                    ? Image.file(file)
+                    : const Text('Image unavailable'),
+              ),
             );
           }),
         ],
@@ -1264,6 +1103,8 @@ class InvoiceDetailsPage extends StatelessWidget {
     );
   }
 }
+
+// SETTINGS
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -1274,34 +1115,208 @@ class SettingsPage extends StatelessWidget {
       appBar: AppBar(
         title: const Text(
           'Settings',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
+        children: const [
+          _ActionTile(
+            icon: Icons.description_outlined,
+            title: 'Daily Invoice Manager',
+            subtitle: 'Invoice management application',
+          ),
+          _ActionTile(
+            icon: Icons.phone_android,
+            title: 'Local storage',
+            subtitle: 'Invoices are stored on this device.',
+          ),
+          _ActionTile(
+            icon: Icons.info_outline,
+            title: 'Application version',
+            subtitle: '1.0.0',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// REUSABLE UI
+
+class _StatCard extends StatelessWidget {
+  final String title;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _StatCard({
+    required this.title,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(19),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Card(
-            color: Colors.white,
-            child: ListTile(
-              leading: Icon(Icons.description_outlined, color: green),
-              title: Text('Daily Invoice Manager'),
-              subtitle: Text('Invoice management application'),
+          Icon(icon, color: color, size: 27),
+          const SizedBox(height: 14),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 27,
+              fontWeight: FontWeight.w800,
             ),
           ),
-          const Card(
-            color: Colors.white,
-            child: ListTile(
-              leading: Icon(Icons.phone_android, color: green),
-              title: Text('Storage'),
-              subtitle: Text('Invoices are stored locally on this device.'),
+          Text(title, style: const TextStyle(color: Colors.black54)),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  final String title;
+
+  const _SectionTitle(this.title);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      title,
+      style: const TextStyle(
+        fontSize: 19,
+        fontWeight: FontWeight.w800,
+        color: darkGreen,
+      ),
+    );
+  }
+}
+
+class _ActionTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+
+  const _ActionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+      ),
+      child: ListTile(
+        onTap: onTap,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 15,
+          vertical: 5,
+        ),
+        leading: CircleAvatar(
+          backgroundColor: green.withOpacity(.10),
+          child: Icon(icon, color: green),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(subtitle),
+        trailing: const Icon(
+          Icons.chevron_right,
+          color: orange,
+        ),
+      ),
+    );
+  }
+}
+
+class _BranchCard extends StatelessWidget {
+  final String name;
+  final int count;
+  final VoidCallback onTap;
+  final Widget? trailing;
+
+  const _BranchCard({
+    required this.name,
+    required this.count,
+    required this.onTap,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+      ),
+      child: ListTile(
+        onTap: onTap,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 15,
+          vertical: 5,
+        ),
+        leading: const CircleAvatar(
+          backgroundColor: Color(0xFFE8F3EC),
+          child: Icon(Icons.store, color: green),
+        ),
+        title: Text(
+          name,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text('$count scanned pages'),
+        trailing: trailing ?? const Icon(
+          Icons.arrow_forward_ios,
+          size: 16,
+          color: orange,
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _DetailRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 75,
+            child: Text(
+              label,
+              style: const TextStyle(color: Colors.black54),
             ),
           ),
-          const Card(
-            color: Colors.white,
-            child: ListTile(
-              leading: Icon(Icons.info_outline, color: green),
-              title: Text('Version'),
-              subtitle: Text('1.0.0'),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
         ],
@@ -1310,12 +1325,12 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
-class _EmptyState extends StatelessWidget {
+class _Empty extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
 
-  const _EmptyState({
+  const _Empty({
     required this.icon,
     required this.title,
     required this.subtitle,
@@ -1323,30 +1338,28 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 58, color: green),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-              ),
-              textAlign: TextAlign.center,
+    return Padding(
+      padding: const EdgeInsets.all(35),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 55, color: green),
+          const SizedBox(height: 13),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
             ),
-            const SizedBox(height: 6),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.black54),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.black54),
+          ),
+        ],
       ),
     );
   }
