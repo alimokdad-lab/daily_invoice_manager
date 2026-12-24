@@ -1,5 +1,7 @@
-
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:gal/gal.dart';
 
 void main() {
   runApp(const InvoiceManagerApp());
@@ -47,7 +49,6 @@ class _DashboardPageState extends State<DashboardPage> {
           autofocus: true,
           decoration: const InputDecoration(
             labelText: 'Branch Name',
-            hintText: 'Enter branch name',
             border: OutlineInputBorder(),
           ),
         ),
@@ -102,10 +103,7 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Manage your daily invoices',
-            style: TextStyle(color: Colors.grey),
-          ),
+          const Text('Manage your daily invoices'),
           const SizedBox(height: 24),
           Container(
             padding: const EdgeInsets.all(22),
@@ -158,25 +156,10 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
           const SizedBox(height: 14),
           if (branches.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(30),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Column(
-                children: [
-                  Icon(
-                    Icons.store_outlined,
-                    size: 48,
-                    color: Colors.grey,
-                  ),
-                  SizedBox(height: 12),
-                  Text(
-                    'No branches added yet',
-                    style: TextStyle(color: Colors.grey),
-                  ),
-                ],
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(30),
+                child: Text('No branches added yet'),
               ),
             ),
           ...branches.map(
@@ -208,7 +191,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 }
 
-class BranchPage extends StatelessWidget {
+class BranchPage extends StatefulWidget {
   final String branchName;
 
   const BranchPage({
@@ -217,37 +200,122 @@ class BranchPage extends StatelessWidget {
   });
 
   @override
+  State<BranchPage> createState() => _BranchPageState();
+}
+
+class _BranchPageState extends State<BranchPage> {
+  final ImagePicker picker = ImagePicker();
+  final List<XFile> invoices = [];
+  bool isScanning = false;
+
+  Future<void> scanInvoice() async {
+    try {
+      setState(() => isScanning = true);
+
+      final XFile? photo = await picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 90,
+      );
+
+      if (photo == null) return;
+
+      await Gal.putImage(
+        photo.path,
+        album: 'Daily Invoice Manager',
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        invoices.insert(0, photo);
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Invoice saved to gallery successfully!'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => isScanning = false);
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(branchName),
+        title: Text(widget.branchName),
         backgroundColor: const Color(0xFF168B50),
         foregroundColor: Colors.white,
       ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              Icons.folder_open,
-              size: 65,
-              color: Color(0xFFFF861F),
-            ),
-            const SizedBox(height: 15),
-            Text(
-              '$branchName Invoice Archive',
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              width: double.infinity,
+              height: 55,
+              child: ElevatedButton.icon(
+                onPressed: isScanning ? null : scanInvoice,
+                icon: const Icon(Icons.camera_alt),
+                label: Text(
+                  isScanning ? 'Opening Camera...' : 'Scan Invoice',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFFF861F),
+                  foregroundColor: Colors.white,
+                ),
               ),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'No invoices available yet',
-              style: TextStyle(color: Colors.grey),
-            ),
-          ],
-        ),
+          ),
+          Expanded(
+            child: invoices.isEmpty
+                ? const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.folder_open,
+                          size: 65,
+                          color: Color(0xFFFF861F),
+                        ),
+                        SizedBox(height: 15),
+                        Text(
+                          'No invoices available yet',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.all(12),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 12,
+                    ),
+                    itemCount: invoices.length,
+                    itemBuilder: (context, index) {
+                      return ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.file(
+                          File(invoices[index].path),
+                          fit: BoxFit.cover,
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }
