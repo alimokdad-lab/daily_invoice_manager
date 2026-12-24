@@ -2,24 +2,23 @@
 name: daily_invoice_manager
 description: Daily Invoice Manager
 publish_to: 'none'
-
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.5.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
-
   cupertino_icons: ^1.0.8
-  image_picker: ^1.2.4
+  cunning_document_scanner: ^3.1.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.5.3
   gal: ^3.0.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-
   flutter_lints: ^5.0.0
 
 flutter:
