@@ -40,13 +40,13 @@ class InvoiceRecord {
   });
 
   Map<String, dynamic> toJson() => {
-    'id': id,
-    'branch': branch,
-    'supplier': supplier,
-    'date': date,
-    'notes': notes,
-    'images': images,
-  };
+        'id': id,
+        'branch': branch,
+        'supplier': supplier,
+        'date': date,
+        'notes': notes,
+        'images': images,
+      };
 
   factory InvoiceRecord.fromJson(Map<String, dynamic> json) {
     return InvoiceRecord(
@@ -654,23 +654,16 @@ class _BranchPageState extends State<BranchPage> {
     if (scanning) return;
 
     setState(() => scanning = true);
-    DocumentScanner? scanner;
 
     try {
-      scanner = DocumentScanner(
-        options: DocumentScannerOptions(
-          documentFormats: {DocumentFormat.jpeg},
-          mode: ScannerMode.full,
-          pageLimit: 20,
-          isGalleryImport: true,
-        ),
+      final result = await CunningDocumentScanner.scanDocuments(
+        noOfPages: 20,
+        scannerSource: ScannerSource.cameraAndGallery,
       );
 
-      final result = await scanner.scanDocument();
-      final scannedImages = result.images;
+      final scannedImages = result?.images ?? <String>[];
 
-      if (scannedImages == null || scannedImages.isEmpty) return;
-      if (!mounted) return;
+      if (scannedImages.isEmpty || !mounted) return;
 
       final supplierController = TextEditingController();
       final notesController = TextEditingController();
@@ -730,6 +723,7 @@ class _BranchPageState extends State<BranchPage> {
         final folder = Directory(
           '${appDir.path}/branches/${safeFolderName(widget.branchName)}',
         );
+
         await folder.create(recursive: true);
 
         final timestamp = DateTime.now().microsecondsSinceEpoch;
@@ -737,6 +731,7 @@ class _BranchPageState extends State<BranchPage> {
 
         for (int i = 0; i < scannedImages.length; i++) {
           final source = File(scannedImages[i]);
+
           if (!await source.exists()) continue;
 
           final destination = File(
@@ -759,11 +754,14 @@ class _BranchPageState extends State<BranchPage> {
 
         final data = await Store.branches();
         final branchImages = data[widget.branchName] ?? [];
+
         branchImages.addAll(savedPaths);
         data[widget.branchName] = branchImages;
+
         await Store.saveBranches(data);
 
         final records = await Store.records();
+
         records.insert(
           0,
           InvoiceRecord(
@@ -777,11 +775,14 @@ class _BranchPageState extends State<BranchPage> {
             images: savedPaths,
           ),
         );
+
         await Store.saveRecords(records);
 
         if (!mounted) return;
 
-        setState(() => images = branchImages);
+        setState(() {
+          images = branchImages;
+        });
 
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -796,6 +797,7 @@ class _BranchPageState extends State<BranchPage> {
       }
     } catch (error) {
       if (!mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Scanner error: $error'),
@@ -803,8 +805,9 @@ class _BranchPageState extends State<BranchPage> {
         ),
       );
     } finally {
-      await scanner?.close();
-      if (mounted) setState(() => scanning = false);
+      if (mounted) {
+        setState(() => scanning = false);
+      }
     }
   }
 
