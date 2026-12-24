@@ -7,7 +7,7 @@ import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:gal/gal.dart';
-
+import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 const green = Color(0xFF168B50);
 const orange = Color(0xFFFF861F);
 const bg = Color(0xFFF5F7F6);
