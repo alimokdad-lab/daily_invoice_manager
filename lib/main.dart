@@ -769,11 +769,20 @@ class _BranchPageState extends State<BranchPage> {
           savedPaths.add(destination.path);
 
           // Also save the scanned page to the phone gallery.
-          try {
-            await Gal.putImage(destination.path);
-          } catch (e) {
-            debugPrint('Gallery save error: $e');
-          }
+      try {
+  await Gal.putImage(destination.path);
+} catch (e) {
+  debugPrint('Gallery save error: $e');
+
+  if (mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Gallery save failed: $e'),
+        backgroundColor: Colors.red,
+      ),
+    );
+  }
+}
         }
 
         if (savedPaths.isEmpty) {
