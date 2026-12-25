@@ -1,3 +1,4 @@
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -83,7 +84,8 @@ class Store {
     read(prefs.get(branchesKey));
     read(prefs.get('invoice_branches_json'));
 
-    for (final name in prefs.getStringList('invoice_branch_names_v1') ?? []) {
+    for (final name
+        in prefs.getStringList('invoice_branch_names_v1') ?? []) {
       result.putIfAbsent(name, () => []);
     }
 
@@ -982,7 +984,6 @@ class _BranchPageState extends State<BranchPage> {
     setState(() => scanning = true);
 
     try {
-      // Open the new live document scanner.
       final result = await PaperScanner.open(
         context,
         options: const PaperScannerOptions(
@@ -1113,12 +1114,10 @@ class _BranchPageState extends State<BranchPage> {
             '${folder.path}/invoice_${timestamp}_$i.jpg',
           );
 
-          // Copy the processed scanner image into permanent app storage.
           await source.copy(destination.path);
 
           savedPaths.add(destination.path);
 
-          // Also save the scanned page to the phone gallery.
           try {
             await Gal.putImage(destination.path);
           } catch (e) {
@@ -1235,6 +1234,20 @@ class _BranchPageState extends State<BranchPage> {
     if (mounted) setState(() {});
   }
 
+  void openBranchImages(int index) {
+    if (images.isEmpty) return;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FullScreenImageViewer(
+          images: images,
+          initialIndex: index,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1286,11 +1299,17 @@ class _BranchPageState extends State<BranchPage> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          Container(
+                          Material(
                             color: Colors.white,
-                            child: file.existsSync()
-                                ? Image.file(file, fit: BoxFit.cover)
-                                : const Icon(Icons.broken_image),
+                            child: InkWell(
+                              onTap: () => openBranchImages(index),
+                              child: file.existsSync()
+                                  ? Image.file(
+                                      file,
+                                      fit: BoxFit.cover,
+                                    )
+                                  : const Icon(Icons.broken_image),
+                            ),
                           ),
                           Positioned(
                             top: 6,
@@ -1482,20 +1501,122 @@ class InvoiceDetailsPage extends StatelessWidget {
           const SizedBox(height: 20),
           const _SectionTitle('Scanned pages'),
           const SizedBox(height: 12),
-          ...record.images.map((path) {
+          ...record.images.asMap().entries.map((entry) {
+            final index = entry.key;
+            final path = entry.value;
             final file = File(path);
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: file.existsSync()
-                    ? Image.file(file)
-                    : const Text('Image unavailable'),
+                child: Material(
+                  color: Colors.white,
+                  child: InkWell(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => FullScreenImageViewer(
+                            images: record.images,
+                            initialIndex: index,
+                          ),
+                        ),
+                      );
+                    },
+                    child: file.existsSync()
+                        ? Image.file(file)
+                        : const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Text('Image unavailable'),
+                          ),
+                  ),
+                ),
               ),
             );
           }),
         ],
+      ),
+    );
+  }
+}
+
+// FULL SCREEN IMAGE VIEWER
+
+class FullScreenImageViewer extends StatefulWidget {
+  final List<String> images;
+  final int initialIndex;
+
+  const FullScreenImageViewer({
+    super.key,
+    required this.images,
+    this.initialIndex = 0,
+  });
+
+  @override
+  State<FullScreenImageViewer> createState() =>
+      _FullScreenImageViewerState();
+}
+
+class _FullScreenImageViewerState
+    extends State<FullScreenImageViewer> {
+  late final PageController _controller;
+  late int currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+
+    currentIndex = widget.initialIndex;
+    _controller = PageController(
+      initialPage: widget.initialIndex,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(
+          '${currentIndex + 1} / ${widget.images.length}',
+          style: const TextStyle(color: Colors.white),
+        ),
+      ),
+      body: PageView.builder(
+        controller: _controller,
+        itemCount: widget.images.length,
+        onPageChanged: (index) {
+          setState(() => currentIndex = index);
+        },
+        itemBuilder: (context, index) {
+          final file = File(widget.images[index]);
+
+          return Center(
+            child: file.existsSync()
+                ? InteractiveViewer(
+                    minScale: 1,
+                    maxScale: 5,
+                    child: Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                    ),
+                  )
+                : const Icon(
+                    Icons.broken_image,
+                    color: Colors.white,
+                    size: 60,
+                  ),
+          );
+        },
       ),
     );
   }
