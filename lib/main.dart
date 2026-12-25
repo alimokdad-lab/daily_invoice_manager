@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:gal/gal.dart';
 import 'package:paper_document_scanner/paper_document_scanner.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 const green = Color(0xFF168B50);
 const darkGreen = Color(0xFF105B38);
@@ -482,12 +484,12 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       Container(
                         width: double.infinity,
-                      padding: EdgeInsets.fromLTRB(
-  21,
-  MediaQuery.of(context).padding.top + 18,
-  21,
-  28,
-),
+                        padding: EdgeInsets.fromLTRB(
+                          21,
+                          MediaQuery.of(context).padding.top + 18,
+                          21,
+                          28,
+                        ),
                         decoration: const BoxDecoration(
                           gradient: LinearGradient(
                             colors: [darkGreen, green],
@@ -936,10 +938,28 @@ class _BranchPageState extends State<BranchPage> {
   bool loading = true;
   bool scanning = false;
 
+  final AudioPlayer _shutterPlayer = AudioPlayer();
+
+  void _captureWithSound(VoidCallback onCapture) {
+    unawaited(
+      _shutterPlayer.play(
+        AssetSource('audio/camera_shutter.wav'),
+      ),
+    );
+
+    onCapture();
+  }
+
   @override
   void initState() {
     super.initState();
     loadImages();
+  }
+
+  @override
+  void dispose() {
+    _shutterPlayer.dispose();
+    super.dispose();
   }
 
   Future<void> loadImages() async {
@@ -976,6 +996,42 @@ class _BranchPageState extends State<BranchPage> {
         ),
         style: PaperScannerStyle(
           accentColor: green,
+          captureButtonBuilder: (context, onCapture, busy) {
+            return GestureDetector(
+              onTap: busy
+                  ? null
+                  : () {
+                      _captureWithSound(onCapture);
+                    },
+              child: Container(
+                width: 76,
+                height: 76,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: busy ? Colors.grey : Colors.white,
+                  border: Border.all(
+                    color: green,
+                    width: 4,
+                  ),
+                ),
+                child: Center(
+                  child: Container(
+                    width: 58,
+                    height: 58,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: busy ? Colors.grey : green,
+                    ),
+                    child: const Icon(
+                      Icons.camera_alt,
+                      color: Colors.white,
+                      size: 27,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       );
 
