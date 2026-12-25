@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -256,6 +255,7 @@ class _HomePageState extends State<HomePage> {
   Map<String, List<String>> branches = {};
   List<InvoiceRecord> records = [];
   bool loading = true;
+  String selectedBranch = 'All Branches';
 
   @override
   void initState() {
@@ -264,198 +264,487 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> refresh() async {
-    final b = await Store.branches();
-    final r = await Store.records();
+    final branchData = await Store.branches();
+    final invoiceData = await Store.records();
 
     if (!mounted) return;
 
     setState(() {
-      branches = b;
-      records = r;
+      branches = branchData;
+      records = invoiceData;
+      if (selectedBranch != 'All Branches' &&
+          !branches.containsKey(selectedBranch)) {
+        selectedBranch = 'All Branches';
+      }
       loading = false;
     });
   }
 
+  Future<void> openPage(Widget page) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => page),
+    );
+    await refresh();
+  }
+
+  Future<void> openScan() async {
+    if (branches.isEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Add a branch first'),
+          content: const Text(
+            'Create a branch before scanning and saving an invoice.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      await openPage(const BranchesPage());
+      return;
+    }
+
+    String? branchName = selectedBranch == 'All Branches'
+        ? null
+        : selectedBranch;
+
+    if (branchName == null) {
+      branchName = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Choose a branch'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: branches.keys.map((name) {
+                return ListTile(
+                  leading: const Icon(Icons.store_outlined, color: green),
+                  title: Text(name),
+                  onTap: () => Navigator.pop(dialogContext, name),
+                );
+              }).toList(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (branchName == null || !mounted) return;
+    await openPage(BranchPage(branchName: branchName));
+  }
+
+  Widget quickCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(19),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(19),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 16, 12, 15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(.11),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(icon, color: color, size: 23),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: darkGreen,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.black54,
+                    fontSize: 11,
+                    height: 1.25,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget recentInvoice(InvoiceRecord record) {
+    final firstImage =
+        record.images.isNotEmpty ? File(record.images.first) : null;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 5,
+        ),
+        onTap: () => openPage(InvoiceDetailsPage(record: record)),
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(11),
+          child: Container(
+            width: 48,
+            height: 52,
+            color: const Color(0xFFEAF3ED),
+            child: firstImage != null && firstImage.existsSync()
+                ? Image.file(firstImage, fit: BoxFit.cover)
+                : const Icon(Icons.receipt_long, color: green),
+          ),
+        ),
+        title: Text(
+          record.supplier,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontWeight: FontWeight.w800,
+            color: darkGreen,
+          ),
+        ),
+        subtitle: Text(
+          '${record.branch}  •  ${record.date}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const Icon(
+          Icons.chevron_right,
+          color: orange,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pageCount = branches.values.fold<int>(
-      0,
-      (total, images) => total + images.length,
-    );
+    final visibleRecords = selectedBranch == 'All Branches'
+        ? records
+        : records.where((record) => record.branch == selectedBranch).toList();
+
+    final visibleBranches = selectedBranch == 'All Branches'
+        ? branches.entries.toList()
+        : branches.entries
+            .where((entry) => entry.key == selectedBranch)
+            .toList();
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Daily Invoice Manager',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          IconButton(
-            onPressed: refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
+      backgroundColor: background,
       body: loading
           ? const Center(child: CircularProgressIndicator(color: green))
           : RefreshIndicator(
+              color: green,
               onRefresh: refresh,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+                padding: EdgeInsets.zero,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(23),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [darkGreen, green],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
+                  Stack(
+                    clipBehavior: Clip.hardEdge,
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(21, 24, 21, 28),
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [darkGreen, green],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            bottom: Radius.circular(30),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    'DAILY INVOICE MANAGER',
+                                    style: TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11,
+                                      letterSpacing: 1.7,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: refresh,
+                                  icon: const Icon(
+                                    Icons.refresh_rounded,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: 'Refresh',
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Manage your invoices\nwith ease.',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 27,
+                                height: 1.15,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(.16),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(.25),
+                                ),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: selectedBranch,
+                                  isExpanded: true,
+                                  dropdownColor: darkGreen,
+                                  icon: const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    color: Colors.white,
+                                  ),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  items: [
+                                    const DropdownMenuItem(
+                                      value: 'All Branches',
+                                      child: Text('All Branches'),
+                                    ),
+                                    ...branches.keys.map(
+                                      (name) => DropdownMenuItem(
+                                        value: name,
+                                        child: Text(name),
+                                      ),
+                                    ),
+                                  ],
+                                  onChanged: (value) {
+                                    if (value != null) {
+                                      setState(() => selectedBranch = value);
+                                    }
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      borderRadius: BorderRadius.circular(25),
-                    ),
+                      Positioned(
+                        right: -30,
+                        bottom: -52,
+                        child: IgnorePointer(
+                          child: Container(
+                            width: 150,
+                            height: 110,
+                            decoration: BoxDecoration(
+                              color: orange.withOpacity(.92),
+                              borderRadius: BorderRadius.circular(80),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 19, 18, 24),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'WELCOME BACK',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            letterSpacing: 2,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Your invoices.\nOrganized perfectly.',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 27,
-                            height: 1.2,
-                            fontWeight: FontWeight.w800,
+                        SizedBox(
+                          width: double.infinity,
+                          height: 62,
+                          child: FilledButton.icon(
+                            onPressed: openScan,
+                            icon: const Icon(
+                              Icons.document_scanner_rounded,
+                              size: 25,
+                            ),
+                            label: const Text(
+                              'Scan Invoice',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: orange,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(17),
+                              ),
+                              elevation: 1,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 22),
                         Row(
                           children: [
-                            const Icon(
-                              Icons.document_scanner,
-                              color: Colors.white,
-                              size: 30,
+                            quickCard(
+                              icon: Icons.archive_outlined,
+                              title: 'Archive',
+                              subtitle: 'All saved invoices',
+                              color: green,
+                              onTap: () => openPage(const ArchivePage()),
                             ),
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 12),
+                            quickCard(
+                              icon: Icons.store_mall_directory_outlined,
+                              title: 'Branches',
+                              subtitle: 'Manage your branches',
+                              color: orange,
+                              onTap: () => openPage(const BranchesPage()),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            quickCard(
+                              icon: Icons.search_rounded,
+                              title: 'Search',
+                              subtitle: 'Find an invoice',
+                              color: const Color(0xFF3979B9),
+                              onTap: () => openPage(const ArchivePage()),
+                            ),
+                            const SizedBox(width: 12),
+                            quickCard(
+                              icon: Icons.settings_outlined,
+                              title: 'Settings',
+                              subtitle: 'App information',
+                              color: const Color(0xFF7B61A8),
+                              onTap: () => openPage(const SettingsPage()),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 25),
+                        Row(
+                          children: [
                             const Expanded(
                               child: Text(
-                                'Smart document scanning',
-                                style: TextStyle(color: Colors.white),
+                                'Recent Invoices',
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  color: darkGreen,
+                                ),
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.all(9),
-                              decoration: BoxDecoration(
-                                color: orange,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(
-                                Icons.arrow_forward,
-                                color: Colors.white,
+                            TextButton(
+                              onPressed: () => openPage(const ArchivePage()),
+                              child: const Text(
+                                'View all',
+                                style: TextStyle(
+                                  color: green,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ],
                         ),
+                        const SizedBox(height: 5),
+                        if (visibleRecords.isEmpty)
+                          const _Empty(
+                            icon: Icons.receipt_long_outlined,
+                            title: 'No recent invoices',
+                            subtitle:
+                                'Your saved invoices will appear here.',
+                          )
+                        else
+                          ...visibleRecords.take(3).map(recentInvoice),
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Your Branches',
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  color: darkGreen,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  openPage(const BranchesPage()),
+                              child: const Text(
+                                'Manage',
+                                style: TextStyle(
+                                  color: green,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        if (visibleBranches.isEmpty)
+                          const _Empty(
+                            icon: Icons.store_outlined,
+                            title: 'No branches yet',
+                            subtitle:
+                                'Add your first branch to get started.',
+                          )
+                        else
+                          ...visibleBranches.map(
+                            (entry) => _BranchCard(
+                              name: entry.key,
+                              count: entry.value.length,
+                              onTap: () => openPage(
+                                BranchPage(branchName: entry.key),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _StatCard(
-                          title: 'Branches',
-                          value: '${branches.length}',
-                          icon: Icons.store,
-                          color: green,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _StatCard(
-                          title: 'Scanned pages',
-                          value: '$pageCount',
-                          icon: Icons.description,
-                          color: orange,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 26),
-                  const _SectionTitle('Quick access'),
-                  const SizedBox(height: 12),
-                  _ActionTile(
-                    icon: Icons.store_mall_directory,
-                    title: 'Manage branches',
-                    subtitle: 'Add and organize your branches',
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const BranchesPage(),
-                      ),
-                    ).then((_) => refresh()),
-                  ),
-                  _ActionTile(
-                    icon: Icons.folder_open,
-                    title: 'Invoice archive',
-                    subtitle: 'Find and review saved invoices',
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const ArchivePage(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 25),
-                  const _SectionTitle('Your branches'),
-                  const SizedBox(height: 10),
-                  if (branches.isEmpty)
-                    const _Empty(
-                      icon: Icons.store_outlined,
-                      title: 'No branches yet',
-                      subtitle: 'Add your first branch to get started.',
-                    ),
-                  ...branches.entries.map(
-                    (entry) => _BranchCard(
-                      name: entry.key,
-                      count: entry.value.length,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => BranchPage(
-                            branchName: entry.key,
-                          ),
-                        ),
-                      ).then((_) => refresh()),
-                    ),
-                  ),
-                  if (records.isNotEmpty) ...[
-                    const SizedBox(height: 22),
-                    const _SectionTitle('Recent invoices'),
-                    const SizedBox(height: 10),
-                    ...records.take(3).map(
-                      (record) => _ActionTile(
-                        icon: Icons.receipt_long,
-                        title: record.supplier,
-                        subtitle: '${record.branch} • ${record.date}',
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => InvoiceDetailsPage(
-                              record: record,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -769,20 +1058,20 @@ class _BranchPageState extends State<BranchPage> {
           savedPaths.add(destination.path);
 
           // Also save the scanned page to the phone gallery.
-      try {
-  await Gal.putImage(destination.path);
-} catch (e) {
-  debugPrint('Gallery save error: $e');
+          try {
+            await Gal.putImage(destination.path);
+          } catch (e) {
+            debugPrint('Gallery save error: $e');
 
-  if (mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Gallery save failed: $e'),
-        backgroundColor: Colors.red,
-      ),
-    );
-  }
-}
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Gallery save failed: $e'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          }
         }
 
         if (savedPaths.isEmpty) {
