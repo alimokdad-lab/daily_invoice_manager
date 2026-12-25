@@ -992,7 +992,7 @@ class _BranchPageState extends State<BranchPage> {
           maxPages: 20,
           minPages: 1,
           outputPdf: false,
-          confirmAfterCapture: false,
+          confirmAfterCapture: true,
         ),
         style: PaperScannerStyle(
           accentColor: green,
