@@ -482,7 +482,12 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(21, 24, 21, 28),
+                      padding: EdgeInsets.fromLTRB(
+  21,
+  MediaQuery.of(context).padding.top + 18,
+  21,
+  28,
+),
                         decoration: const BoxDecoration(
                           gradient: LinearGradient(
                             colors: [darkGreen, green],
@@ -577,8 +582,8 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       Positioned(
-                        right: -30,
-                        bottom: -52,
+                        right: -35,
+                        bottom: -80,
                         child: IgnorePointer(
                           child: Container(
                             width: 150,
