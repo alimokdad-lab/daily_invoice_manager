@@ -986,7 +986,7 @@ class _BranchPageState extends State<BranchPage> {
       final result = await PaperScanner.open(
         context,
         options: const PaperScannerOptions(
-          enableLiveDetection: true,
+          enableLiveDetection: false,
           autoCapture: false,
           initialFilter: ScanFilter.enhance,
           maxPages: 20,
