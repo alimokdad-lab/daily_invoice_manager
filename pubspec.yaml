@@ -16,12 +16,6 @@ dependencies:
       url: https://github.com/alimokdad-lab/paper_scanner.git
       ref: patch-1
       path: packages/paper_scanner
-
-  document_scanner:
-    git:
-      url: https://github.com/kode7/document_scanner.git
-      ref: main
-
   cupertino_icons: ^1.0.8
   cunning_document_scanner: ^3.1.0
   google_mlkit_document_scanner: ^0.7.2
